@@ -986,6 +986,13 @@
   .seat.me{background:var(--ink); border-color:var(--ink); color:var(--paper)}
   .duty.me{border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink)}
 
+  .ovtbl{min-width:0}
+  #rec-list > .sec-head{flex-wrap:wrap; gap:8px 10px}
+  #rec-list > .sec-head h2{white-space:nowrap}
+  .ovtbl tbody tr{cursor:pointer}
+  .ovtbl tbody tr:hover td{background:var(--surface-2)}
+  .ovtbl td{padding:10px 8px; vertical-align:middle}
+
   /* 빈 화면 · 알림 띠 */
   div.empty:not(.psub):not(.seat){padding:26px 16px; font-size:13.5px; border:1px dashed var(--rule); border-radius:var(--r-card); line-height:1.55}
   .empty .pen{font-size:15.5px; font-weight:700; color:var(--ink-2); margin-bottom:2px}
@@ -1997,6 +2004,7 @@ var APP_CHECK_SITE_KEY = "";
     cloud:false, teacher:false, user:null, sid:lsGet("a26.sid") || "",
     notices:[], events:[], bookings:[], details:{}, resources:[],
     roster:{}, entries:[], entriesFor:"", recSel:"",
+    recAll:null, recOverview:false,
     grades:{}, unis:[], sb:{}, recMode:"rec", scoreMode:"area", ipOpen:{},
     roles:null, rolesErr:"",
     mocks:[], mockSel:"", mockStu:"",
@@ -2089,7 +2097,7 @@ var APP_CHECK_SITE_KEY = "";
             if(unsubRoster){ unsubRoster(); unsubRoster = null; }
             if(unsubEntries){ unsubEntries(); unsubEntries = null; }
             State.roster = {}; State.details = {}; State.entries = []; State.entriesFor = "";
-            State.grades = {}; State.unis = []; State.mocks = []; State.mockStu = ""; State.todos = []; State.sb = {}; State.evLogs = null;
+            State.grades = {}; State.unis = []; State.mocks = []; State.mockStu = ""; State.todos = []; State.sb = {}; State.evLogs = null; State.recAll = null; State.recOverview = false;
             if(activeTab === "rec" || activeTab === "mock" || activeTab === "todo") switchTab("home");
           }
           applyWide();
@@ -2372,6 +2380,7 @@ var APP_CHECK_SITE_KEY = "";
   }
 
   function saveEntry(sid, e){
+    State.recAll = null;
     var body = {date:e.date, kind:e.kind, text:e.text, createdAt:e.createdAt};
     if(State.cloud) return FB.db.collection("records").doc(sid).collection("entries").doc(e.id).set(body);
     var arr = lsGet("a26.entries." + sid) || [];
@@ -2382,6 +2391,7 @@ var APP_CHECK_SITE_KEY = "";
     return Promise.resolve();
   }
   function dropEntry(sid, id){
+    State.recAll = null;
     if(State.cloud) return FB.db.collection("records").doc(sid).collection("entries").doc(id)["delete"]();
     var arr = (lsGet("a26.entries." + sid) || []).filter(function(x){ return x.id !== id; });
     lsSet("a26.entries." + sid, arr);
@@ -3686,6 +3696,165 @@ var APP_CHECK_SITE_KEY = "";
   }
 
   /* ---------------- 학생 기록 ---------------- */
+  /* 기록 모아 보기 — 반 전체 누가기록을 한 번에 불러와 학생별로 몇 번 상담했는지와 적어 둔 내용을 보여 줍니다.
+     선생님 브라우저에서만 읽고, 어디에도 따로 저장하지 않습니다. */
+  function loadAllEntries(){
+    State.recAll = "loading";
+    var work;
+    if(State.cloud){
+      work = Promise.all(SIDS.map(function(sid){
+        return FB.db.collection("records").doc(sid).collection("entries").get().then(function(snap){
+          return snap.docs.map(function(d){
+            var v = d.data() || {};
+            return {date: v.date || "", kind: v.kind || "note", text: v.text || "", createdAt: v.createdAt || 0};
+          });
+        });
+      }));
+    } else {
+      work = Promise.resolve(SIDS.map(function(sid){ return lsGet("a26.entries." + sid) || []; }));
+    }
+    work.then(function(lists){
+      var m = {};
+      SIDS.forEach(function(sid, i){
+        m[sid] = lists[i].slice().sort(function(a, b){
+          return a.date !== b.date ? (a.date < b.date ? -1 : 1) : (a.createdAt || 0) - (b.createdAt || 0);
+        });
+      });
+      State.recAll = m;
+      render();
+    })["catch"](function(e){
+      quiet(e);
+      State.recAll = {error: (e && e.code === "permission-denied")
+        ? "기록을 읽을 권한이 없습니다. 선생님 계정으로 로그인했는지 확인해 주세요."
+        : "기록을 불러오지 못했습니다. 인터넷 연결을 확인하고 다시 불러와 주세요."};
+      render();
+    });
+  }
+  function recWho(sid){ return sid.slice(3) + "번 " + (State.roster[sid] || sid); }
+  // 복사해서 다른 곳에 붙여 넣을 글
+  function recAllText(all){
+    var out = ["2학년 6반 누가기록 (" + TODAY + " 기준)", ""];
+    SIDS.forEach(function(sid){
+      var es = all[sid] || [];
+      if(!es.length) return;
+      var c = es.filter(function(e){ return e.kind === "counsel"; }).length;
+      out.push("■ " + recWho(sid) + " — 상담 " + c + "회, 기록 모두 " + es.length + "건");
+      es.forEach(function(e){
+        out.push("  " + e.date + " [" + ((KIND_MAP[e.kind] || KIND_MAP.note).label) + "] " + String(e.text).replace(/\s*\n\s*/g, " / "));
+      });
+      out.push("");
+    });
+    var none = SIDS.filter(function(sid){ return !(all[sid] || []).some(function(e){ return e.kind === "counsel"; }); });
+    if(none.length) out.push("상담 기록이 없는 학생: " + none.map(recWho).join(", "));
+    return out.join("\n");
+  }
+  function renderOverview(detail, wide){
+    if(!wide){
+      var back = el("button", "back-btn", "← 명단으로");
+      back.type = "button";
+      back.addEventListener("click", function(){ State.recOverview = false; $("rec-list").hidden = false; render(); });
+      detail.appendChild(back);
+    }
+    var head = el("div", "sec-head");
+    head.appendChild(el("h2", null, "기록 모아 보기"));
+    detail.appendChild(head);
+    if(State.recAll === null){ loadAllEntries(); }
+    if(State.recAll === "loading" || State.recAll === null){ detail.appendChild(el("p", "hint", "불러오는 중…")); return; }
+    if(State.recAll.error){
+      detail.appendChild(el("p", "form-err", State.recAll.error));
+      var again = el("button", "rb", "다시 불러오기");
+      again.type = "button";
+      again.style.marginTop = "10px";
+      again.addEventListener("click", function(){ State.recAll = null; render(); });
+      detail.appendChild(again);
+      return;
+    }
+    var all = State.recAll;
+    var total = 0, counsel = 0, met = 0;
+    SIDS.forEach(function(sid){
+      var es = all[sid] || [], c = es.filter(function(e){ return e.kind === "counsel"; }).length;
+      total += es.length; counsel += c; if(c) met++;
+    });
+    var tiles = el("div", "tiles");
+    [["상담", counsel + "회", "반 전체"], ["상담한 학생", met + "명", SIDS.length + "명 가운데"], ["기록 모두", total + "건", "상담·행동특성·칭찬·기타"]].forEach(function(t){
+      var tile = el("div", "tile");
+      tile.appendChild(el("div", "k", t[0]));
+      tile.appendChild(el("div", "v", t[1]));
+      tile.appendChild(el("div", "s", t[2]));
+      tiles.appendChild(tile);
+    });
+    detail.appendChild(tiles);
+
+    var bar = el("div", "roles-bar");
+    var cp = el("button", "rb primary", "글로 복사");
+    cp.type = "button";
+    cp.disabled = !total;
+    cp.addEventListener("click", function(){
+      var text = recAllText(all);
+      var done = function(){ toast("복사했습니다"); };
+      if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, function(){ toast("복사하지 못했습니다"); });
+      else toast("이 브라우저에서는 복사할 수 없습니다");
+    });
+    bar.appendChild(cp);
+    var rl = el("button", "rb", "다시 불러오기");
+    rl.type = "button";
+    rl.addEventListener("click", function(){ State.recAll = null; render(); });
+    bar.appendChild(rl);
+    detail.appendChild(bar);
+
+    // 학생별 횟수 표
+    var wrap = el("div", "gtbl-wrap"), tbl = el("table", "gtbl ovtbl"), thead = el("thead"), hr = el("tr");
+    ["번호", "이름"].concat(KINDS.map(function(k){ return k.label; })).concat(["마지막 상담"]).forEach(function(h, i){
+      var th = el("th", i >= 2 ? "n" : null, h);
+      hr.appendChild(th);
+    });
+    thead.appendChild(hr); tbl.appendChild(thead);
+    var tb = el("tbody");
+    SIDS.forEach(function(sid){
+      var es = all[sid] || [], tr = el("tr");
+      tr.appendChild(el("td", "area", sid.slice(3)));
+      tr.appendChild(el("td", "sub", State.roster[sid] || sid));
+      KINDS.forEach(function(k){
+        var n = es.filter(function(e){ return (KIND_MAP[e.kind] ? e.kind : "note") === k.id; }).length;
+        var td = el("td", "n" + (n ? " rk" : ""), n ? String(n) : "·");
+        if(!n) td.style.color = "var(--muted)";
+        tr.appendChild(td);
+      });
+      var last = es.filter(function(e){ return e.kind === "counsel"; }).slice(-1)[0];
+      var lp = last ? parseISO(last.date) : null;
+      var ld = el("td", "n", lp ? (lp.getMonth() + 1) + "/" + lp.getDate() : "없음");
+      if(!last) ld.style.color = "var(--t-exam)";
+      tr.appendChild(ld);
+      tr.addEventListener("click", function(){ State.recSel = sid; State.recOverview = false; watchEntries(sid); render(); });
+      tb.appendChild(tr);
+    });
+    tbl.appendChild(tb); wrap.appendChild(tbl); detail.appendChild(wrap);
+    detail.appendChild(el("p", "hint", "줄을 누르면 그 학생 기록으로 갑니다. 숫자는 누가기록에 남긴 건수이고, 면담 예약만 하고 기록을 안 남긴 것은 세지 않습니다."));
+
+    // 학생별로 적어 둔 내용
+    SIDS.forEach(function(sid){
+      var es = all[sid] || [];
+      if(!es.length) return;
+      var h = el("div", "daygroup");
+      h.appendChild(el("b", null, recWho(sid)));
+      h.appendChild(el("span", null, "상담 " + es.filter(function(e){ return e.kind === "counsel"; }).length + "회 · 모두 " + es.length + "건"));
+      detail.appendChild(h);
+      var list = el("div", "events");
+      es.forEach(function(e){
+        var k = KIND_MAP[e.kind] || KIND_MAP.note;
+        var card = el("div", "entry");
+        card.style.setProperty("--tc", k.color);
+        var eh = el("div", "entry-head");
+        var tg = el("span", "tag", k.label);
+        eh.appendChild(tg);
+        eh.appendChild(document.createTextNode(e.date ? mdText(e.date) : ""));
+        card.appendChild(eh);
+        card.appendChild(el("div", "entry-text", e.text));
+        list.appendChild(card);
+      });
+      detail.appendChild(list);
+    });
+  }
   function renderRec(){
     var listBox = $("rec-list"), detail = $("rec-detail");
     clear(listBox); clear(detail);
@@ -3708,6 +3877,15 @@ var APP_CHECK_SITE_KEY = "";
     ib.style.color = "var(--t-task)";
     ib.addEventListener("click", openImport);
     tools.appendChild(ib);
+    var ob = el("button", null, "기록 모아 보기");
+    ob.type = "button";
+    ob.style.color = "var(--t-task)";
+    ob.addEventListener("click", function(){
+      State.recSel = ""; watchEntries(""); State.recOverview = true;
+      window.scrollTo(0, 0);
+      render();
+    });
+    tools.appendChild(ob);
     head.appendChild(tools);
     listBox.appendChild(head);
 
@@ -3729,6 +3907,7 @@ var APP_CHECK_SITE_KEY = "";
       if(cnt !== null) b.appendChild(el("div", "rcount" + (cnt ? "" : " zero"), cnt + "건"));
       b.addEventListener("click", function(){
         State.recSel = sid;
+        State.recOverview = false;
         watchEntries(sid);
         render();
       });
@@ -3738,7 +3917,11 @@ var APP_CHECK_SITE_KEY = "";
 
     var wide = document.body.classList.contains("wide");
     if(!State.recSel){
-      if(wide) detail.appendChild(emptyBox("왼쪽에서 학생을 고르세요", "상담 내용과 행동 관찰을 날짜별로 쌓아 둘 수 있습니다"));
+      // 넓은 화면은 오른쪽에 늘, 휴대폰은 ‘기록 모아 보기’를 눌렀을 때
+      if(wide || State.recOverview){
+        if(!wide) listBox.hidden = true;
+        renderOverview(detail, wide);
+      }
       return;
     }
     if(!wide) listBox.hidden = true;
