@@ -24,6 +24,8 @@ for(const [n,db] of [['비로그인',U],['익명',A],['아무 이메일 계정',
   await t(n+' 명단 읽기 거부',assertFails(getDocs(collection(db,'students'))));
   await t(n+' 성적 읽기 거부',assertFails(getDoc(doc(db,'grades/20607'))));
   await t(n+' 누가기록 읽기 거부',assertFails(getDocs(collection(db,'records/20607/entries'))));
+  await t(n+' 학교 활동 기록 읽기 거부',assertFails(getDoc(doc(db,'records/_acts'))));
+  await t(n+' 학교 활동 기록 쓰기 거부',assertFails(setDoc(doc(db,'records/_acts'),{sheets:[],updatedAt:1})));
   await t(n+' 일정 기록 읽기 거부',assertFails(getDocs(collection(db,'eventLogs'))));
   await t(n+' 면담 사유 읽기 거부',assertFails(getDocs(collection(db,'bookingDetails'))));
 }
@@ -33,6 +35,8 @@ tb.set(doc(T,'eventLogs/L1'),{eventId:'e1',action:'create',uid:'tch',by:'선생�
 await t('선생님 일정+기록 올리기',assertSucceeds(tb.commit()));
 await t('선생님도 기록 없이는 일정 못 올림',assertFails(setDoc(doc(T,'events/e9'),{...ev,by:'선생님',uid:'tch',logId:'L9'})));
 await t('선생님 전달사항 쓰기',assertSucceeds(setDoc(doc(T,'notices/n1'),{title:'공지',body:'x'})));
+await t('선생님 학교 활동 기록 쓰기',assertSucceeds(setDoc(doc(T,'records/_acts'),{sheets:[{name:'활동',rows:[]}],updatedAt:1})));
+await t('선생님 학교 활동 기록 읽기',assertSucceeds(getDoc(doc(T,'records/_acts'))));
 await t('익명 일정 지우기 거부',assertFails(deleteDoc(doc(A,'events/e1'))));
 await t('익명 전달사항 고치기 거부',assertFails(updateDoc(doc(A,'notices/n1'),{title:'장난'})));
 await t('익명 전달사항 지우기 거부',assertFails(deleteDoc(doc(A,'notices/n1'))));

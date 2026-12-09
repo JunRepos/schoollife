@@ -987,6 +987,19 @@
   .duty.me{border-color:var(--ink); box-shadow:inset 0 0 0 1px var(--ink)}
 
   .ovtbl{min-width:0}
+  .entry.act .entry-head{flex-wrap:wrap}
+  .act-bytes{margin-left:auto; font-variant-numeric:tabular-nums}
+  .act-title{color:var(--ink); font-weight:700}
+  .tiles.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .act-sum .prow{grid-template-columns:auto 1fr auto}
+  .act-sum .pnum{min-width:58px; white-space:nowrap; font-family:inherit; font-size:12.5px; text-align:left}
+  .act-sub{font-size:13px; font-weight:700; color:var(--ink-2)}
+  .act-none{color:var(--muted)}
+  .act-writer{font-size:12.5px; color:var(--muted); align-self:center}
+  .entry .tools{margin-top:4px}
+  .act-common{margin-top:22px; background:var(--surface); border:1px solid var(--rule); border-radius:var(--r-card); padding:4px 14px}
+  .act-common summary{cursor:pointer; font-weight:800; font-size:15px; padding:12px 0; list-style-position:inside}
+  .act-common[open]{padding-bottom:14px}
   #rec-list > .sec-head{flex-wrap:wrap; gap:8px 10px}
   #rec-list > .sec-head h2{white-space:nowrap}
   .ovtbl tbody tr{cursor:pointer}
@@ -1585,6 +1598,26 @@
   </div>
 </div>
 
+<!-- 학교 활동 기록(생기부 모음) 불러오기 -->
+<div class="sheet" id="sheet-acts" role="dialog" aria-modal="true" aria-labelledby="ac-title">
+  <div class="grabber"></div>
+  <h2 id="ac-title">활동 기록 불러오기</h2>
+  <p class="lead">학교에서 모은 <b>생기부 모음</b> 엑셀(활동마다 시트가 하나씩, 학번·이름·활동내용 칸)을 고르세요.
+    파일은 이 브라우저 안에서만 읽고, <b>우리 반 학번 줄만</b> 골라 저장합니다. 다른 반 줄은 건수만 세고 버립니다.</p>
+  <div class="warnbox">저장되는 곳은 누가기록과 같은 선생님 전용 자리입니다. 파일 자체는 어디에도 올라가지 않습니다.</div>
+  <label class="filepick">
+    <b>엑셀 파일 고르기</b>
+    <span>.xlsx 파일 · 학교 전체가 한 파일에 들어 있어도 됩니다</span>
+    <input type="file" id="ac-file" accept=".xlsx" hidden>
+  </label>
+  <div id="ac-preview" hidden></div>
+  <p class="form-err" id="ac-err" hidden></p>
+  <div class="sheet-actions">
+    <button type="button" class="btn" data-close>닫기</button>
+    <button type="button" class="btn primary" id="ac-save" hidden>저장</button>
+  </div>
+</div>
+
 <!-- 대학 환산표 -->
 <div class="sheet" id="sheet-uni" role="dialog" aria-modal="true" aria-labelledby="un-title">
   <div class="grabber"></div>
@@ -2004,7 +2037,7 @@ var APP_CHECK_SITE_KEY = "";
     cloud:false, teacher:false, user:null, sid:lsGet("a26.sid") || "",
     notices:[], events:[], bookings:[], details:{}, resources:[],
     roster:{}, entries:[], entriesFor:"", recSel:"",
-    recAll:null, recOverview:false,
+    recAll:null, recOverview:"", acts:null, actsArea:"",
     grades:{}, unis:[], sb:{}, recMode:"rec", scoreMode:"area", ipOpen:{},
     roles:null, rolesErr:"",
     mocks:[], mockSel:"", mockStu:"",
@@ -2032,6 +2065,7 @@ var APP_CHECK_SITE_KEY = "";
       State.closures = lsGet("a26.closures") || {};
       State.todos = lsGet("a26.todos") || [];
       State.sb = lsGet("a26.sb") || {};
+      State.acts = normActs(lsGet("a26.acts"));
       State.teacher = !!lsGet("a26.teacherMode");
     },
     save:function(){
@@ -2097,7 +2131,7 @@ var APP_CHECK_SITE_KEY = "";
             if(unsubRoster){ unsubRoster(); unsubRoster = null; }
             if(unsubEntries){ unsubEntries(); unsubEntries = null; }
             State.roster = {}; State.details = {}; State.entries = []; State.entriesFor = "";
-            State.grades = {}; State.unis = []; State.mocks = []; State.mockStu = ""; State.todos = []; State.sb = {}; State.evLogs = null; State.recAll = null; State.recOverview = false;
+            State.grades = {}; State.unis = []; State.mocks = []; State.mockStu = ""; State.todos = []; State.sb = {}; State.evLogs = null; State.recAll = null; State.recOverview = ""; State.acts = null;
             if(activeTab === "rec" || activeTab === "mock" || activeTab === "todo") switchTab("home");
           }
           applyWide();
@@ -2193,8 +2227,14 @@ var APP_CHECK_SITE_KEY = "";
     // 생기부 초안 (records/{학번} 문서). 적는 중에는 화면을 다시 그리지 않습니다.
     FB.db.collection("records").onSnapshot(function(snap){
       var m = {};
-      snap.docs.forEach(function(d){ var v = d.data() || {}; if(v.sb) m[d.id] = v.sb; });
+      var acts = null;
+      snap.docs.forEach(function(d){
+        var v = d.data() || {};
+        if(d.id === ACTS_DOC){ acts = normActs(v); return; }   // 학교 활동 기록(우리 반만)
+        if(v.sb) m[d.id] = v.sb;
+      });
       State.sb = m;
+      State.acts = acts;
       if(!sbTyping) render();
     }, quiet);
     FB.db.collection("todos").onSnapshot(function(snap){
@@ -3752,7 +3792,7 @@ var APP_CHECK_SITE_KEY = "";
     if(!wide){
       var back = el("button", "back-btn", "← 명단으로");
       back.type = "button";
-      back.addEventListener("click", function(){ State.recOverview = false; $("rec-list").hidden = false; render(); });
+      back.addEventListener("click", function(){ State.recOverview = ""; $("rec-list").hidden = false; render(); });
       detail.appendChild(back);
     }
     var head = el("div", "sec-head");
@@ -3825,7 +3865,7 @@ var APP_CHECK_SITE_KEY = "";
       var ld = el("td", "n", lp ? (lp.getMonth() + 1) + "/" + lp.getDate() : "없음");
       if(!last) ld.style.color = "var(--t-exam)";
       tr.appendChild(ld);
-      tr.addEventListener("click", function(){ State.recSel = sid; State.recOverview = false; watchEntries(sid); render(); });
+      tr.addEventListener("click", function(){ State.recSel = sid; State.recOverview = ""; watchEntries(sid); render(); });
       tb.appendChild(tr);
     });
     tbl.appendChild(tb); wrap.appendChild(tbl); detail.appendChild(wrap);
@@ -3855,6 +3895,392 @@ var APP_CHECK_SITE_KEY = "";
       detail.appendChild(list);
     });
   }
+  /* ================= 학교 활동 기록 (생기부 모음 엑셀) =================
+     학교에서 활동마다 시트 하나씩 모은 엑셀(연번 · 기재영역 · 학번 · 이름 · 활동내용 …)을 선생님 브라우저에서 읽어
+     우리 반 학번(ttdata.js 의 SIDS) 줄만 골라 records/_acts 한 문서에 저장합니다. 다른 반 줄은 세기만 하고 버립니다.
+     records 는 선생님만 읽고 쓰는 자리라 규칙을 바꿀 필요가 없습니다.
+     ‘창체’ 시트(월 · 일 · 활동내용 · 특기사항)는 학교 공통 창체 문구라 따로 모아 둡니다(2학년 것만). */
+  var ACTS_DOC = "_acts";
+  function normActs(v){
+    if(!v || !Array.isArray(v.sheets)) return null;
+    return {
+      sheets: v.sheets.map(function(sh){
+        return {name: String(sh.name || ""), rows: (Array.isArray(sh.rows) ? sh.rows : []).map(function(r){
+          return {sid: String(r.sid || ""), name: String(r.name || ""), area: String(r.area || ""),
+                  text: String(r.text || ""), sub: String(r.sub || ""), writer: String(r.writer || "")};
+        })};
+      }),
+      common: (v.common && Array.isArray(v.common.rows)) ? {title: String(v.common.title || ""), rows: v.common.rows} : null,
+      fileName: String(v.fileName || ""), updatedAt: v.updatedAt || 0
+    };
+  }
+  // 기재영역 글자 → 생기부 칸(자율·자치 / 진로 / 행동특성 / 그 밖)
+  function actsAreaKey(a){
+    a = String(a || "");
+    if(/자율|자치/.test(a)) return "auto";
+    if(/진로/.test(a)) return "career";
+    if(/행동|행특|종합/.test(a)) return "behavior";
+    if(/동아리/.test(a)) return "club";
+    return "etc";
+  }
+  var ACTS_AREA_LABEL = {auto:"자율·자치", career:"진로", behavior:"행동특성", club:"동아리", etc:"그 밖"};
+  var ACTS_AREA_COLOR = {auto:"var(--t-task)", career:"var(--t-prep)", behavior:"var(--t-perf)", club:"var(--t-etc)", etc:"var(--muted)"};
+  // 한 학생의 활동 줄 (활동 이름 = 시트 이름)
+  function actsOf(sid){
+    var out = [];
+    if(!State.acts) return out;
+    State.acts.sheets.forEach(function(sh){
+      sh.rows.forEach(function(r){ if(r.sid === sid) out.push({title: sh.name, sub: r.sub, area: r.area, text: r.text, writer: r.writer, name: r.name}); });
+    });
+    return out;
+  }
+
+  // 엑셀 한 권 → {sheets:[{name, rows}], seen:[시트 이름], common, counts}
+  function actsCell(v){ return v == null ? "" : String(v).replace(/\r\n?/g, "\n").trim(); }
+  function actsKey(v){ return actsCell(v).replace(/\s+/g, ""); }
+  function parseActsBook(wb){
+    var out = {sheets: [], seen: [], common: null, ours: 0, others: 0, dropped: [], mismatch: []};
+    wb.SheetNames.forEach(function(name){
+      var aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], {header: 1, raw: false, defval: null});
+      var hi = -1, H = null;
+      for(var i = 0; i < Math.min(aoa.length, 15); i++){
+        var keys = (aoa[i] || []).map(actsKey);
+        if(keys.indexOf("학번") >= 0 || (keys.indexOf("특기사항") >= 0 && keys.indexOf("활동내용") >= 0)){ hi = i; H = keys; break; }
+      }
+      if(hi < 0) return;
+      var col = function(){
+        for(var k = 0; k < arguments.length; k++){ var j = H.indexOf(arguments[k]); if(j >= 0) return j; }
+        return -1;
+      };
+      // 학교 공통 창체: 월 · 일 · 교시 · 담당부서 · 활동내용 · 특기사항
+      if(H.indexOf("학번") < 0){
+        var cM = col("월"), cD = col("일"), cP = col("교시"), cDept = col("담당부서"), cT = col("활동내용"), cX = col("특기사항");
+        var title = "";
+        for(var t = 0; t < hi && !title; t++) (aoa[t] || []).forEach(function(v){ if(!title && actsCell(v).length > 4) title = actsCell(v); });
+        var month = "", rows = [];
+        aoa.slice(hi + 1).forEach(function(r){
+          r = r || [];
+          var m = actsCell(r[cM]).replace(/\.0+$/, "");
+          if(m) month = m;
+          var what = actsCell(r[cT]);
+          if(!what) return;
+          // 다른 학년만 하는 일정은 뺍니다(‘1/2학년’처럼 2학년이 들어 있으면 둡니다).
+          if(/[13]\s*학년/.test(what) && !/2\s*학년/.test(what)) return;
+          var d = actsCell(r[cD]).replace(/\.0+$/, "");
+          rows.push({date: (month && d) ? month + "/" + d : "", period: cP >= 0 ? actsCell(r[cP]).replace(/\.0+$/, "") : "",
+                     dept: cDept >= 0 ? actsCell(r[cDept]) : "", title: what, text: cX >= 0 ? actsCell(r[cX]) : ""});
+        });
+        if(rows.length) out.common = {title: title || name, rows: rows};
+        return;
+      }
+      // 활동 시트: 학번 · 이름 · 기재영역 · 활동내용 (+ 프로젝트봉사명처럼 세부 이름이 있으면)
+      var cS = col("학번"), cN = col("이름", "성명"), cA = col("기재영역", "영역"), cTx = col("활동내용", "특기사항", "내용");
+      var cSub = -1;
+      H.forEach(function(h, j){ if(cSub < 0 && j !== cN && /(봉사명|활동명|프로젝트명|주제)$/.test(h)) cSub = j; });
+      var cW = col("작성자"), cW2 = col("입력자");
+      var rowsOurs = [];
+      out.seen.push(name);
+      aoa.slice(hi + 1).forEach(function(r){
+        r = r || [];
+        var sid = actsKey(r[cS]).replace(/\.0+$/, "");
+        if(!/^\d{5}$/.test(sid)) return;
+        if(!STUDENT_TT[sid]){
+          // 다른 반은 세기만 합니다. 이름·내용은 읽어 두지 않습니다.
+          if(sid.slice(0, 3) === SIDS[0].slice(0, 3)) out.dropped.push(sid); else out.others++;
+          return;
+        }
+        var nm = cN >= 0 ? actsCell(r[cN]) : "";
+        if(nm && State.roster[sid] && State.roster[sid] !== nm) out.mismatch.push(sid + " 명단 " + State.roster[sid] + " ↔ 파일 " + nm);
+        rowsOurs.push({sid: sid, name: nm, area: cA >= 0 ? actsCell(r[cA]) : "",
+                       text: cTx >= 0 ? actsCell(r[cTx]) : "", sub: cSub >= 0 ? actsCell(r[cSub]) : "",
+                       writer: actsCell(cW >= 0 ? r[cW] : "") || actsCell(cW2 >= 0 ? r[cW2] : "")});
+      });
+      out.ours += rowsOurs.length;
+      if(rowsOurs.length) out.sheets.push({name: name, rows: rowsOurs});
+    });
+    return out;
+  }
+
+  var actsReady = null;
+  function openActsImport(){
+    actsReady = null;
+    $("ac-preview").hidden = true;
+    clear($("ac-preview"));
+    $("ac-err").hidden = true;
+    $("ac-save").hidden = true;
+    $("ac-file").value = "";
+    openSheet("sheet-acts");
+  }
+  $("ac-file").addEventListener("change", function(e){
+    var f = e.target.files && e.target.files[0];
+    if(!f) return;
+    $("ac-err").hidden = true;
+    var prev = $("ac-preview");
+    clear(prev);
+    prev.hidden = false;
+    prev.appendChild(el("div", "prev-line", "파일을 읽는 중…"));
+    loadSheetJS().then(function(){ return f.arrayBuffer(); }).then(function(buf){
+      var wb = XLSX.read(new Uint8Array(buf), {type: "array"});
+      var got = parseActsBook(wb);
+      if(!got.seen.length && !got.common) throw new Error("shape");
+      if(!got.ours && !got.common) throw new Error("nomatch");
+      // 이 파일에 있는 활동(시트)은 새것으로 바꾸고, 이 파일에 없는 활동은 그대로 둡니다.
+      var old = State.acts || {sheets: [], common: null};
+      var keep = old.sheets.filter(function(sh){ return got.seen.indexOf(sh.name) < 0; });
+      actsReady = {
+        sheets: keep.concat(got.sheets),
+        common: got.common || old.common || null,
+        fileName: f.name.slice(0, 120)
+      };
+      clear(prev);
+      var studs = {};
+      got.sheets.forEach(function(sh){ sh.rows.forEach(function(r){ studs[r.sid] = 1; }); });
+      [["우리 반 활동 기록", got.ours + "건"],
+       ["기록이 있는 학생", Object.keys(studs).length + "명 / " + SIDS.length + "명"],
+       ["다른 반 줄 (저장 안 함)", got.others + "건"],
+       ["학교 공통 창체", got.common ? got.common.rows.length + "건" : "이 파일에 없음"],
+       ["그대로 남는 예전 활동", keep.length ? keep.length + "개" : "없음"]].forEach(function(p){
+        var l = el("div", "prev-line");
+        l.appendChild(el("span", null, p[0]));
+        l.appendChild(el("b", null, p[1]));
+        prev.appendChild(l);
+      });
+      got.sheets.forEach(function(sh){
+        var l = el("div", "prev-line");
+        l.appendChild(el("span", null, sh.name));
+        l.appendChild(el("b", null, sh.rows.length + "명"));
+        prev.appendChild(l);
+      });
+      if(got.dropped.length) prev.appendChild(el("div", "warnbox", "우리 반 번호지만 지금 명단(" + SIDS[0] + "~" + SIDS[SIDS.length - 1] + ")에 없어 뺐습니다(전학 간 학생 등): " +
+        got.dropped.filter(function(x, i, a){ return a.indexOf(x) === i; }).join(", ")));
+      if(got.mismatch.length) prev.appendChild(el("div", "warnbox", "명단과 이름이 다릅니다. 그대로 저장해도 되지만 한 번 확인해 주세요.\n" +
+        got.mismatch.filter(function(x, i, a){ return a.indexOf(x) === i; }).join("\n")));
+      $("ac-save").hidden = false;
+    })["catch"](function(ex){
+      clear(prev);
+      prev.hidden = true;
+      actsReady = null;
+      var msg = "파일을 읽지 못했습니다.";
+      if(ex && ex.message === "nomatch") msg = "우리 반(" + SIDS[0] + "~" + SIDS[SIDS.length - 1] + ") 학번이 있는 줄을 찾지 못했습니다.";
+      else if(ex && ex.message === "shape") msg = "‘학번’ 칸이 있는 시트를 찾지 못했습니다. 활동마다 학번·이름·활동내용 칸이 있는 엑셀인지 확인해 주세요.";
+      else if(!window.XLSX) msg = "엑셀을 읽는 도구를 내려받지 못했습니다. 인터넷 연결을 확인하고 다시 열어 주세요.";
+      showErr("ac-err", msg);
+    });
+  });
+  $("ac-save").addEventListener("click", function(){
+    if(!actsReady) return;
+    var btn = $("ac-save");
+    btn.disabled = true;
+    btn.textContent = "저장 중…";
+    var data = {sheets: actsReady.sheets, common: actsReady.common, fileName: actsReady.fileName, updatedAt: Date.now()};
+    var work;
+    if(State.cloud) work = FB.db.collection("records").doc(ACTS_DOC).set(data);
+    else { lsSet("a26.acts", data); State.acts = normActs(data); work = Promise.resolve(); }
+    withPatience(work).then(function(how){
+      if(!State.cloud) State.acts = normActs(data);
+      closeSheets();
+      savedToast(how, "우리 반 활동 기록을 저장했습니다");
+      render();
+    })["catch"](function(e){ showErr("ac-err", saveErrText(e)); })["then"](function(){
+      btn.disabled = false;
+      btn.textContent = "저장";
+    });
+  });
+
+  // 활동 카드 한 장
+  function actCard(r, withWho){
+    var k = actsAreaKey(r.area);
+    var card = el("div", "entry act");
+    card.style.setProperty("--tc", ACTS_AREA_COLOR[k]);
+    var head = el("div", "entry-head");
+    var tag = el("span", "tag", r.area || ACTS_AREA_LABEL[k]);
+    tag.style.color = ACTS_AREA_COLOR[k];
+    head.appendChild(tag);
+    head.appendChild(el("b", "act-title", withWho ? recWho(r.sid) : r.title));
+    if(r.text) head.appendChild(el("span", "act-bytes", sbBytes(r.text).toLocaleString() + " Byte"));
+    card.appendChild(head);
+    if(r.sub) card.appendChild(el("div", "act-sub", r.sub));
+    card.appendChild(el("div", "entry-text" + (r.text ? "" : " act-none"), r.text || "활동내용이 아직 적혀 있지 않아요"));
+    var foot = el("div", "tools");
+    if(r.text){
+      foot.appendChild(toolBtn("복사", function(){ actsCopy(r.text); }));
+    }
+    if(r.writer) foot.appendChild(el("span", "act-writer", "입력 " + r.writer));
+    card.appendChild(foot);
+    return card;
+  }
+  function actsCopy(text){
+    if(navigator.clipboard && navigator.clipboard.writeText)
+      navigator.clipboard.writeText(text).then(function(){ toast("복사했습니다"); }, function(){ toast("복사하지 못했습니다"); });
+    else toast("이 브라우저에서는 복사할 수 없습니다");
+  }
+  function actsEmpty(box){
+    box.appendChild(emptyBox("아직 불러온 활동 기록이 없어요",
+      "학교에서 모은 ‘생기부 모음’ 엑셀을 불러오면 우리 반 학생 것만 골라 저장합니다"));
+    var b = el("button", "rb primary", "엑셀 불러오기");
+    b.type = "button";
+    b.style.marginTop = "12px";
+    b.addEventListener("click", openActsImport);
+    box.appendChild(b);
+  }
+  function actsText(){
+    var out = ["2학년 6반 학교 활동 기록 (" + TODAY + " 기준)", ""];
+    SIDS.forEach(function(sid){
+      var rs = actsOf(sid);
+      if(!rs.length) return;
+      out.push("■ " + recWho(sid) + " — " + rs.length + "건");
+      rs.forEach(function(r){
+        out.push("  [" + (r.area || "-") + "] " + r.title + (r.sub ? " — " + r.sub : ""));
+        if(r.text) out.push("    " + r.text.replace(/\s*\n\s*/g, " "));
+      });
+      out.push("");
+    });
+    return out.join("\n");
+  }
+
+  // 반 전체: 학생별로 어떤 활동을 했고 무엇이 적혔는지
+  function renderActs(detail, wide){
+    if(!wide){
+      var back = el("button", "back-btn", "← 명단으로");
+      back.type = "button";
+      back.addEventListener("click", function(){ State.recOverview = ""; $("rec-list").hidden = false; render(); });
+      detail.appendChild(back);
+    }
+    var head = el("div", "sec-head");
+    head.appendChild(el("h2", null, "활동 모아 보기"));
+    detail.appendChild(head);
+    if(!State.acts){ actsEmpty(detail); return; }
+
+    var A = State.acts, all = [];
+    A.sheets.forEach(function(sh){ sh.rows.forEach(function(r){ all.push({sid: r.sid, title: sh.name, sub: r.sub, area: r.area, text: r.text, writer: r.writer}); }); });
+    var who = {};
+    all.forEach(function(r){ who[r.sid] = 1; });
+
+    var tiles = el("div", "tiles three");
+    [["활동 기록", all.length + "건", "우리 반만"], ["참여 학생", Object.keys(who).length + "명", SIDS.length + "명 가운데"], ["활동", A.sheets.length + "개", "시트 기준"]].forEach(function(t){
+      var tile = el("div", "tile");
+      tile.appendChild(el("div", "k", t[0]));
+      tile.appendChild(el("div", "v", t[1]));
+      tile.appendChild(el("div", "s", t[2]));
+      tiles.appendChild(tile);
+    });
+    detail.appendChild(tiles);
+
+    var bar = el("div", "roles-bar");
+    var ib = el("button", "rb primary", "엑셀 불러오기");
+    ib.type = "button";
+    ib.addEventListener("click", openActsImport);
+    bar.appendChild(ib);
+    var cp = el("button", "rb", "글로 복사");
+    cp.type = "button";
+    cp.disabled = !all.length;
+    cp.addEventListener("click", function(){ actsCopy(actsText()); });
+    bar.appendChild(cp);
+    detail.appendChild(bar);
+
+    // 영역 고르기
+    var areas = {};
+    all.forEach(function(r){ areas[actsAreaKey(r.area)] = (areas[actsAreaKey(r.area)] || 0) + 1; });
+    if(State.actsArea && !areas[State.actsArea]) State.actsArea = "";
+    var chips = el("div", "chips");
+    chips.style.marginBottom = "14px";
+    [["", "전체 " + all.length]].concat(["auto", "career", "behavior", "club", "etc"].filter(function(k){ return areas[k]; }).map(function(k){
+      return [k, ACTS_AREA_LABEL[k] + " " + areas[k]];
+    })).forEach(function(c){
+      var b = el("button", "chip", c[1]);
+      b.type = "button";
+      b.setAttribute("aria-pressed", State.actsArea === c[0] ? "true" : "false");
+      b.addEventListener("click", function(){ State.actsArea = c[0]; render(); });
+      chips.appendChild(b);
+    });
+    detail.appendChild(chips);
+    var pick = function(r){ return !State.actsArea || actsAreaKey(r.area) === State.actsArea; };
+
+    // 활동별 인원
+    var sum = el("div", "periods act-sum");
+    A.sheets.forEach(function(sh){
+      var rs = sh.rows.filter(function(r){ return pick({area: r.area}); });
+      if(!rs.length) return;
+      var row = el("div", "prow");
+      var k = actsAreaKey(rs[0].area);
+      var tag = el("div", "pnum", ACTS_AREA_LABEL[k]);
+      tag.style.color = ACTS_AREA_COLOR[k];
+      row.appendChild(tag);
+      var mid = el("div", "psub", sh.name);
+      mid.appendChild(el("span", "where", rs.map(function(r){ return r.sid; }).sort().map(function(x){ return x.slice(3) + "번"; }).join(" · ")));
+      row.appendChild(mid);
+      row.appendChild(el("div", "ptime", rs.length + "명"));
+      sum.appendChild(row);
+    });
+    detail.appendChild(sum);
+
+    // 학생별
+    SIDS.forEach(function(sid){
+      var rs = actsOf(sid).filter(pick);
+      if(!rs.length) return;
+      var h = el("div", "daygroup");
+      h.appendChild(el("b", null, recWho(sid)));
+      var cnt = {};
+      rs.forEach(function(r){ var k = ACTS_AREA_LABEL[actsAreaKey(r.area)]; cnt[k] = (cnt[k] || 0) + 1; });
+      h.appendChild(el("span", null, Object.keys(cnt).map(function(k){ return k + " " + cnt[k]; }).join(" · ")));
+      h.style.cursor = "pointer";
+      h.addEventListener("click", function(){ State.recSel = sid; State.recOverview = ""; State.recMode = "acts"; watchEntries(sid); render(); });
+      detail.appendChild(h);
+      var list = el("div", "notices");
+      rs.forEach(function(r){ list.appendChild(actCard(r, false)); });
+      detail.appendChild(list);
+    });
+    var none = SIDS.filter(function(sid){ return !actsOf(sid).filter(pick).length; });
+    if(none.length) detail.appendChild(el("p", "hint", "불러온 활동이 없는 학생: " + none.map(recWho).join(", ")));
+
+    // 학교 공통 창체
+    if(A.common && A.common.rows.length && (!State.actsArea || State.actsArea === "auto")){
+      var det = document.createElement("details");
+      det.className = "act-common";
+      var sm = document.createElement("summary");
+      sm.textContent = "학교 공통 창체 · " + A.common.rows.length + "건 — 우리 반 모두 해당";
+      det.appendChild(sm);
+      if(A.common.title) det.appendChild(el("p", "hint", A.common.title));
+      var cl = el("div", "events");
+      A.common.rows.forEach(function(r){
+        var card = el("div", "entry");
+        card.style.setProperty("--tc", "var(--t-task)");
+        var eh = el("div", "entry-head");
+        eh.appendChild(el("span", "tag", r.date || "-"));
+        eh.appendChild(document.createTextNode(r.title + (r.dept ? " · " + r.dept : "")));
+        card.appendChild(eh);
+        card.appendChild(el("div", "entry-text" + (r.text ? "" : " act-none"), r.text || "특기사항 없음"));
+        cl.appendChild(card);
+      });
+      det.appendChild(cl);
+      detail.appendChild(det);
+    }
+    detail.appendChild(el("p", "hint", "파일: " + (A.fileName || "-") + (A.updatedAt ? " · " + mdText(iso(new Date(A.updatedAt))) + " 불러옴" : "") +
+      ". 같은 이름의 활동(시트)이 들어 있는 파일을 다시 불러오면 그 활동만 새것으로 바뀝니다."));
+  }
+  // 한 학생: 그 학생 활동만
+  function renderActsFor(detail, sid){
+    if(!State.acts){ actsEmpty(detail); return; }
+    var rs = actsOf(sid);
+    if(!rs.length){
+      detail.appendChild(emptyBox("불러온 활동 기록이 없어요", "학교 엑셀에 이 학생 학번이 있는 줄이 없었습니다"));
+      return;
+    }
+    ["auto", "career", "behavior", "club", "etc"].forEach(function(k){
+      var part = rs.filter(function(r){ return actsAreaKey(r.area) === k; });
+      if(!part.length) return;
+      var h = el("div", "daygroup");
+      h.appendChild(el("b", null, ACTS_AREA_LABEL[k]));
+      var bytes = part.reduce(function(a, r){ return a + sbBytes(r.text); }, 0);
+      h.appendChild(el("span", null, part.length + "건 · 모두 " + bytes.toLocaleString() + " Byte"));
+      detail.appendChild(h);
+      var list = el("div", "notices");
+      part.forEach(function(r){ list.appendChild(actCard(r, false)); });
+      detail.appendChild(list);
+    });
+    detail.appendChild(el("p", "hint", "학교에서 모은 엑셀에서 불러온 내용입니다. ‘생기부’ 칸의 한 일 추천에도 활동 이름이 나옵니다."));
+  }
+
   function renderRec(){
     var listBox = $("rec-list"), detail = $("rec-detail");
     clear(listBox); clear(detail);
@@ -3881,11 +4307,20 @@ var APP_CHECK_SITE_KEY = "";
     ob.type = "button";
     ob.style.color = "var(--t-task)";
     ob.addEventListener("click", function(){
-      State.recSel = ""; watchEntries(""); State.recOverview = true;
+      State.recSel = ""; watchEntries(""); State.recOverview = "rec";
       window.scrollTo(0, 0);
       render();
     });
     tools.appendChild(ob);
+    var acb = el("button", null, "활동 모아 보기");
+    acb.type = "button";
+    acb.style.color = "var(--t-task)";
+    acb.addEventListener("click", function(){
+      State.recSel = ""; watchEntries(""); State.recOverview = "acts";
+      window.scrollTo(0, 0);
+      render();
+    });
+    tools.appendChild(acb);
     head.appendChild(tools);
     listBox.appendChild(head);
 
@@ -3907,7 +4342,7 @@ var APP_CHECK_SITE_KEY = "";
       if(cnt !== null) b.appendChild(el("div", "rcount" + (cnt ? "" : " zero"), cnt + "건"));
       b.addEventListener("click", function(){
         State.recSel = sid;
-        State.recOverview = false;
+        State.recOverview = "";
         watchEntries(sid);
         render();
       });
@@ -3920,7 +4355,8 @@ var APP_CHECK_SITE_KEY = "";
       // 넓은 화면은 오른쪽에 늘, 휴대폰은 ‘기록 모아 보기’를 눌렀을 때
       if(wide || State.recOverview){
         if(!wide) listBox.hidden = true;
-        renderOverview(detail, wide);
+        if(State.recOverview === "acts") renderActs(detail, wide);
+        else renderOverview(detail, wide);
       }
       return;
     }
@@ -3947,7 +4383,7 @@ var APP_CHECK_SITE_KEY = "";
     detail.appendChild(dhead);
 
     var seg = el("div", "seg");
-    [["rec","누가기록"],["sb","생기부"],["score","성적"],["uni","대학 환산"]].forEach(function(p){
+    [["rec","누가기록"],["acts","활동"],["sb","생기부"],["score","성적"],["uni","대학 환산"]].forEach(function(p){
       var b = el("button", null, p[1]);
       b.type = "button";
       b.setAttribute("aria-pressed", State.recMode === p[0] ? "true" : "false");
@@ -3956,6 +4392,7 @@ var APP_CHECK_SITE_KEY = "";
     });
     detail.appendChild(seg);
 
+    if(State.recMode === "acts"){ renderActsFor(detail, State.recSel); return; }
     if(State.recMode === "sb"){ renderSb(detail, State.recSel); return; }
     if(State.recMode === "score"){ renderScore(detail, State.recSel); return; }
     if(State.recMode === "uni"){ renderUni(detail, State.recSel); return; }
@@ -4035,10 +4472,15 @@ var APP_CHECK_SITE_KEY = "";
     SB_AREAS.forEach(function(a){ if(sbArea(sid, a.id).draft.trim()) n++; });
     return n;
   }
-  // ‘한 일’ 추천 — 창체 계획표, 1인 1역, 누가기록에서 가져옵니다.
+  // ‘한 일’ 추천 — 학교 활동 기록, 창체 계획표, 1인 1역, 누가기록에서 가져옵니다.
   function sbSuggest(sid, id){
     var out = [];
     function push(label, value){ if(label) out.push({label: label, value: value || label}); }
+    actsOf(sid).forEach(function(r){
+      var a = actsAreaKey(r.area);
+      if((id === "auto" && a === "auto") || (id === "career" && a === "career") || (id === "behavior" && a === "behavior"))
+        push(r.title + (r.sub ? " — " + r.sub : ""));
+    });
     if(id === "auto"){
       var r = roleOf(roleList(), sid);
       if(r) push(r.name + " (1인 1역)");
@@ -5727,7 +6169,7 @@ var APP_CHECK_SITE_KEY = "";
     closeDatePop();
     sheetTouched = false;
     $("scrim").classList.remove("open");
-    ["sheet-login","sheet-notice","sheet-res","sheet-event","sheet-book","sheet-move","sheet-entry","sheet-roster","sheet-import","sheet-uni","sheet-pick","sheet-role","sheet-mock","sheet-todo"]
+    ["sheet-login","sheet-notice","sheet-res","sheet-event","sheet-book","sheet-move","sheet-entry","sheet-roster","sheet-import","sheet-acts","sheet-uni","sheet-pick","sheet-role","sheet-mock","sheet-todo"]
       .forEach(function(id){ $(id).classList.remove("open"); });
   }
   $("scrim").addEventListener("click", askClose);
@@ -8319,7 +8761,7 @@ var APP_CHECK_SITE_KEY = "";
   function purgeLocalData(){
     var drop = ["a26.notices", "a26.events", "a26.bookings", "a26.details", "a26.resources", "a26.roster",
                 "a26.grades", "a26.unis", "a26.roles", "a26.mocks", "a26.perm", "a26.invites", "a26.editor",
-                "a26.closures", "a26.todos", "a26.sb", "a26.teacherMode"];
+                "a26.closures", "a26.todos", "a26.sb", "a26.acts", "a26.teacherMode"];
     try{
       for(var i = localStorage.length - 1; i >= 0; i--){
         var k = localStorage.key(i);
