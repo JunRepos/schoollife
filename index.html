@@ -995,6 +995,8 @@
   .act-sum .pnum{min-width:58px; white-space:nowrap; font-family:inherit; font-size:12.5px; text-align:left}
   .act-sub{font-size:13px; font-weight:700; color:var(--ink-2)}
   .act-none{color:var(--muted)}
+  .act-over{color:var(--t-exam) !important; font-weight:700}
+  .daygroup .act-over{margin-left:auto; font-size:12.5px}
   .act-writer{font-size:12.5px; color:var(--muted); align-self:center}
   .entry .tools{margin-top:4px}
   .act-common{margin-top:22px; background:var(--surface); border:1px solid var(--rule); border-radius:var(--r-card); padding:4px 14px}
@@ -3908,12 +3910,42 @@ var APP_CHECK_SITE_KEY = "";
         return {name: String(sh.name || ""), rows: (Array.isArray(sh.rows) ? sh.rows : []).map(function(r){
           return {sid: String(r.sid || ""), name: String(r.name || ""), area: String(r.area || ""),
                   text: String(r.text || ""), sub: String(r.sub || ""), writer: String(r.writer || "")};
-        })};
-      }),
-      common: (v.common && Array.isArray(v.common.rows)) ? {title: String(v.common.title || ""), rows: v.common.rows} : null,
+        }).filter(function(r){ return !actsNotDone(r.text); })};
+      }).filter(function(sh){ return sh.rows.length; }),
+      common: (v.common && Array.isArray(v.common.rows)) ? {title: String(v.common.title || ""), rows: v.common.rows.map(function(r){
+        r = r || {};
+        var t = String(r.title || "");
+        return {date: String(r.date || ""), period: String(r.period || ""), dept: String(r.dept || ""), title: t,
+                text: String(r.text || ""), area: String(r.area || "") || actsCommonArea(t, null)};
+      })} : null,
       fileName: String(v.fileName || ""), updatedAt: v.updatedAt || 0
     };
   }
+  // ‘활동안함’처럼 참여하지 않았다는 메모 — 옮기면 안 되는 글이라 저장하지 않습니다.
+  function actsNotDone(t){ return /^(활동안함|활동하지않음|참여안함|미참여|불참)\.?$/.test(String(t || "").replace(/\s+/g, "")); }
+  // 학교 공통 창체 한 줄의 영역: 활동모음에 있으면 그것, 없으면 이름으로 짐작(교육과정박람회·진로 → 진로, 동아리 → 동아리, 나머지 자율·자치).
+  function actsCommonArea(title, index){
+    var hit = index ? actsIndexArea(title, index, true) : "";
+    if(hit) return hit;
+    if(/교육과정\s*박람회|진로/.test(title)) return "진로";
+    if(/동아리/.test(title)) return "동아리";
+    return "자율자치";
+  }
+  // ‘활동모음’ 시트(행사명 → 기재항목)에서 이름이 맞는 행사를 찾습니다. 띄어쓰기·괄호·‘활동’ 차이는 무시.
+  function actsNameKey(t){ return String(t || "").replace(/\(.*?\)|\s+|활동|[·,\-]/g, ""); }
+  function actsIndexArea(name, index, exact){
+    var k = actsNameKey(name);
+    if(!k) return "";
+    for(var i = 0; i < index.length; i++) if(index[i].key === k) return index[i].area;
+    if(exact) return "";
+    for(var j = 0; j < index.length; j++){
+      var x = index[j].key;
+      if(x.length >= 4 && k.length >= 4 && (x.indexOf(k) >= 0 || k.indexOf(x) >= 0)) return index[j].area;
+    }
+    return "";
+  }
+  // 영역별 한 학년 한도(바이트) — 생기부 초안 칸과 같은 기준
+  var ACTS_LIMIT = {auto: 1500, career: 1500, behavior: 900};
   // 기재영역 글자 → 생기부 칸(자율·자치 / 진로 / 행동특성 / 그 밖)
   function actsAreaKey(a){
     a = String(a || "");
@@ -3939,7 +3971,24 @@ var APP_CHECK_SITE_KEY = "";
   function actsCell(v){ return v == null ? "" : String(v).replace(/\r\n?/g, "\n").trim(); }
   function actsKey(v){ return actsCell(v).replace(/\s+/g, ""); }
   function parseActsBook(wb){
-    var out = {sheets: [], seen: [], common: null, ours: 0, others: 0, dropped: [], mismatch: []};
+    var out = {sheets: [], seen: [], common: null, ours: 0, others: 0, dropped: [], mismatch: [], notDone: [], filled: {}};
+    // 먼저 ‘활동모음’ 같은 행사 목록(행사명 · 기재항목)을 찾아 둡니다. 학생 줄은 없는 시트입니다.
+    var index = [];
+    wb.SheetNames.forEach(function(name){
+      var aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], {header: 1, raw: false, defval: null});
+      for(var i = 0; i < Math.min(aoa.length, 10); i++){
+        var keys = (aoa[i] || []).map(actsKey);
+        var cName = keys.indexOf("행사명"), cArea = -1;
+        keys.forEach(function(k, j){ if(cArea < 0 && /기재(항목|영역)$/.test(k)) cArea = j; });
+        if(cName < 0 || cArea < 0 || keys.indexOf("학번") >= 0) continue;
+        aoa.slice(i + 1).forEach(function(r){
+          r = r || [];
+          var nm = actsCell(r[cName]), ar = actsCell(r[cArea]);
+          if(nm && /자율|자치|진로|행동|동아리|봉사/.test(ar)) index.push({key: actsNameKey(nm), area: ar});
+        });
+        break;
+      }
+    });
     wb.SheetNames.forEach(function(name){
       var aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], {header: 1, raw: false, defval: null});
       var hi = -1, H = null;
@@ -3968,7 +4017,8 @@ var APP_CHECK_SITE_KEY = "";
           if(/[13]\s*학년/.test(what) && !/2\s*학년/.test(what)) return;
           var d = actsCell(r[cD]).replace(/\.0+$/, "");
           rows.push({date: (month && d) ? month + "/" + d : "", period: cP >= 0 ? actsCell(r[cP]).replace(/\.0+$/, "") : "",
-                     dept: cDept >= 0 ? actsCell(r[cDept]) : "", title: what, text: cX >= 0 ? actsCell(r[cX]) : ""});
+                     dept: cDept >= 0 ? actsCell(r[cDept]) : "", title: what, text: cX >= 0 ? actsCell(r[cX]) : "",
+                     area: actsCommonArea(what, index)});
         });
         if(rows.length) out.common = {title: title || name, rows: rows};
         return;
@@ -3991,8 +4041,16 @@ var APP_CHECK_SITE_KEY = "";
         }
         var nm = cN >= 0 ? actsCell(r[cN]) : "";
         if(nm && State.roster[sid] && State.roster[sid] !== nm) out.mismatch.push(sid + " 명단 " + State.roster[sid] + " ↔ 파일 " + nm);
-        rowsOurs.push({sid: sid, name: nm, area: cA >= 0 ? actsCell(r[cA]) : "",
-                       text: cTx >= 0 ? actsCell(r[cTx]) : "", sub: cSub >= 0 ? actsCell(r[cSub]) : "",
+        var text = cTx >= 0 ? actsCell(r[cTx]) : "";
+        if(actsNotDone(text)){ out.notDone.push(sid.slice(3) + "번 " + name); return; }
+        var area = cA >= 0 ? actsCell(r[cA]) : "";
+        if(!area){
+          // 기재영역이 빈 시트는 활동모음에서 같은 이름의 행사를 찾아 채웁니다.
+          area = actsIndexArea(name, index);
+          if(area) out.filled[name] = area;
+        }
+        rowsOurs.push({sid: sid, name: nm, area: area,
+                       text: text, sub: cSub >= 0 ? actsCell(r[cSub]) : "",
                        writer: actsCell(cW >= 0 ? r[cW] : "") || actsCell(cW2 >= 0 ? r[cW2] : "")});
       });
       out.ours += rowsOurs.length;
@@ -4033,9 +4091,10 @@ var APP_CHECK_SITE_KEY = "";
         fileName: f.name.slice(0, 120)
       };
       clear(prev);
-      var studs = {};
-      got.sheets.forEach(function(sh){ sh.rows.forEach(function(r){ studs[r.sid] = 1; }); });
-      [["우리 반 활동 기록", got.ours + "건"],
+      var studs = {}, blank = 0;
+      got.sheets.forEach(function(sh){ sh.rows.forEach(function(r){ studs[r.sid] = 1; if(!r.text) blank++; }); });
+      [["우리 반 활동 기록", got.ours + "건" + (blank ? " (문구 빈 줄 " + blank + ")" : "")],
+       ["‘활동안함’ 줄 (저장 안 함)", got.notDone.length + "건"],
        ["기록이 있는 학생", Object.keys(studs).length + "명 / " + SIDS.length + "명"],
        ["다른 반 줄 (저장 안 함)", got.others + "건"],
        ["학교 공통 창체", got.common ? got.common.rows.length + "건" : "이 파일에 없음"],
@@ -4047,7 +4106,7 @@ var APP_CHECK_SITE_KEY = "";
       });
       got.sheets.forEach(function(sh){
         var l = el("div", "prev-line");
-        l.appendChild(el("span", null, sh.name));
+        l.appendChild(el("span", null, sh.name + (got.filled[sh.name] ? " · 영역 " + got.filled[sh.name] + "(활동모음)" : "")));
         l.appendChild(el("b", null, sh.rows.length + "명"));
         prev.appendChild(l);
       });
@@ -4073,6 +4132,9 @@ var APP_CHECK_SITE_KEY = "";
     btn.disabled = true;
     btn.textContent = "저장 중…";
     var data = {sheets: actsReady.sheets, common: actsReady.common, fileName: actsReady.fileName, updatedAt: Date.now()};
+    // 예전에 저장한 활동에 남아 있던 ‘활동안함’ 줄도 이번에 함께 걸러 냅니다.
+    data = JSON.parse(JSON.stringify(normActs(data)));
+    data.updatedAt = Date.now();
     var work;
     if(State.cloud) work = FB.db.collection("records").doc(ACTS_DOC).set(data);
     else { lsSet("a26.acts", data); State.acts = normActs(data); work = Promise.resolve(); }
@@ -4108,6 +4170,16 @@ var APP_CHECK_SITE_KEY = "";
     if(r.writer) foot.appendChild(el("span", "act-writer", "입력 " + r.writer));
     card.appendChild(foot);
     return card;
+  }
+  function actsBytes(sid, k){
+    return actsOf(sid).filter(function(r){ return actsAreaKey(r.area) === k; }).reduce(function(a, r){ return a + sbBytes(r.text); }, 0);
+  }
+  // "1,234 / 1,500 Byte · 남은 약 88자" 또는 "… · 554 넘침"
+  function actsBudget(used, k){
+    var lim = ACTS_LIMIT[k];
+    if(!lim) return used.toLocaleString() + " Byte";
+    return used.toLocaleString() + " / " + lim.toLocaleString() + " Byte · " +
+      (used > lim ? (used - lim).toLocaleString() + " 넘침" : "남은 약 " + Math.floor((lim - used) / 3) + "자");
   }
   function actsCopy(text){
     if(navigator.clipboard && navigator.clipboard.writeText)
@@ -4220,9 +4292,17 @@ var APP_CHECK_SITE_KEY = "";
       if(!rs.length) return;
       var h = el("div", "daygroup");
       h.appendChild(el("b", null, recWho(sid)));
-      var cnt = {};
+      var cnt = {}, over = [];
       rs.forEach(function(r){ var k = ACTS_AREA_LABEL[actsAreaKey(r.area)]; cnt[k] = (cnt[k] || 0) + 1; });
       h.appendChild(el("span", null, Object.keys(cnt).map(function(k){ return k + " " + cnt[k]; }).join(" · ")));
+      ["auto", "career", "behavior"].forEach(function(k){
+        if((!State.actsArea || State.actsArea === k) && actsBytes(sid, k) > ACTS_LIMIT[k]) over.push(ACTS_AREA_LABEL[k]);
+      });
+      if(over.length){
+        var ov = el("span", "act-over", over.join("·") + " 칸 넘침");
+        ov.title = "엑셀 문구만 더해도 한 학년 한도를 넘습니다. 골라 넣어야 합니다.";
+        h.appendChild(ov);
+      }
       h.style.cursor = "pointer";
       h.addEventListener("click", function(){ State.recSel = sid; State.recOverview = ""; State.recMode = "acts"; watchEntries(sid); render(); });
       detail.appendChild(h);
@@ -4233,26 +4313,41 @@ var APP_CHECK_SITE_KEY = "";
     var none = SIDS.filter(function(sid){ return !actsOf(sid).filter(pick).length; });
     if(none.length) detail.appendChild(el("p", "hint", "불러온 활동이 없는 학생: " + none.map(recWho).join(", ")));
 
-    // 학교 공통 창체
-    if(A.common && A.common.rows.length && (!State.actsArea || State.actsArea === "auto")){
+    // 학교 공통 창체 — 고른 영역에 맞는 것만. 문구가 있는 것은 카드로, 아직 없는 일정은 한 줄로.
+    var crs = (A.common ? A.common.rows : []).filter(function(r){ return pick({area: r.area}); });
+    if(crs.length){
+      var withText = crs.filter(function(r){ return r.text; });
       var det = document.createElement("details");
       det.className = "act-common";
       var sm = document.createElement("summary");
-      sm.textContent = "학교 공통 창체 · " + A.common.rows.length + "건 — 우리 반 모두 해당";
+      sm.textContent = "학교 공통 창체 · 문구 " + withText.length + "개 — 우리 반 모두 쓸 수 있음";
       det.appendChild(sm);
-      if(A.common.title) det.appendChild(el("p", "hint", A.common.title));
-      var cl = el("div", "events");
-      A.common.rows.forEach(function(r){
-        var card = el("div", "entry");
-        card.style.setProperty("--tc", "var(--t-task)");
+      det.appendChild(el("p", "hint", "대부분 A·B·C처럼 여러 문구 가운데 학생 참여 정도에 맞춰 하나를 고르는 형식입니다. 넣으면 개별 활동과 같은 칸 한도를 나눠 씁니다." +
+        (A.common.title ? " (" + A.common.title + ")" : "")));
+      var cl = el("div", "notices");
+      withText.forEach(function(r){
+        var k = actsAreaKey(r.area);
+        var card = el("div", "entry act");
+        card.style.setProperty("--tc", ACTS_AREA_COLOR[k]);
         var eh = el("div", "entry-head");
-        eh.appendChild(el("span", "tag", r.date || "-"));
-        eh.appendChild(document.createTextNode(r.title + (r.dept ? " · " + r.dept : "")));
+        var tg = el("span", "tag", ACTS_AREA_LABEL[k]);
+        tg.style.color = ACTS_AREA_COLOR[k];
+        eh.appendChild(tg);
+        eh.appendChild(el("b", "act-title", (r.date ? r.date + " " : "") + r.title));
+        if(r.dept) eh.appendChild(el("span", "act-bytes", r.dept));
         card.appendChild(eh);
-        card.appendChild(el("div", "entry-text" + (r.text ? "" : " act-none"), r.text || "특기사항 없음"));
+        // 엑셀에서 A·B·C 문구를 띄어쓰기 여러 칸으로 나눠 둔 경우가 많아 줄바꿈으로 바꿔 보여 줍니다.
+        var shown = r.text.replace(/[ \t\u00a0]{3,}/g, "\n").replace(/\n{3,}/g, "\n\n");
+        card.appendChild(el("div", "entry-text", shown));
+        var ft = el("div", "tools");
+        ft.appendChild(toolBtn("복사", function(){ actsCopy(shown); }));
+        card.appendChild(ft);
         cl.appendChild(card);
       });
       det.appendChild(cl);
+      var empty = crs.filter(function(r){ return !r.text; });
+      if(empty.length) det.appendChild(el("p", "hint", "문구가 아직 없는 학교 일정: " +
+        empty.map(function(r){ return (r.date ? r.date + " " : "") + r.title; }).join(", ")));
       detail.appendChild(det);
     }
     detail.appendChild(el("p", "hint", "파일: " + (A.fileName || "-") + (A.updatedAt ? " · " + mdText(iso(new Date(A.updatedAt))) + " 불러옴" : "") +
@@ -4272,13 +4367,17 @@ var APP_CHECK_SITE_KEY = "";
       var h = el("div", "daygroup");
       h.appendChild(el("b", null, ACTS_AREA_LABEL[k]));
       var bytes = part.reduce(function(a, r){ return a + sbBytes(r.text); }, 0);
-      h.appendChild(el("span", null, part.length + "건 · 모두 " + bytes.toLocaleString() + " Byte"));
+      h.appendChild(el("span", ACTS_LIMIT[k] && bytes > ACTS_LIMIT[k] ? "act-over" : null, part.length + "건 · " + actsBudget(bytes, k)));
       detail.appendChild(h);
+      if(ACTS_LIMIT[k] && bytes > ACTS_LIMIT[k])
+        detail.appendChild(el("p", "hint", "엑셀 문구만 더해도 한 학년 한도를 넘습니다. 진로 흐름에 맞는 활동을 골라 줄여 넣으세요."));
       var list = el("div", "notices");
       part.forEach(function(r){ list.appendChild(actCard(r, false)); });
       detail.appendChild(list);
     });
-    detail.appendChild(el("p", "hint", "학교에서 모은 엑셀에서 불러온 내용입니다. ‘생기부’ 칸의 한 일 추천에도 활동 이름이 나옵니다."));
+    var cn = State.acts.common ? State.acts.common.rows.filter(function(r){ return r.text; }).length : 0;
+    detail.appendChild(el("p", "hint", "학교에서 모은 엑셀에서 불러온 내용입니다. ‘생기부’ 칸의 한 일 추천에도 활동 이름이 나옵니다." +
+      (cn ? " 우리 반 모두 쓸 수 있는 학교 공통 창체 문구 " + cn + "개는 ‘활동 모아 보기’ 맨 아래에 있습니다." : "")));
   }
 
   function renderRec(){
